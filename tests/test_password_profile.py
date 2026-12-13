@@ -64,9 +64,12 @@ def test_client_default_and_explicit_legacy_wire(operation: str, selector: str |
     response = requests.Response()
     response.status_code = 200
     response._content = json.dumps(discovery).encode()
-    with patch("isecure_client.client.requests.get", return_value=response) as get:
+    with patch("requests.get", return_value=response) as get:
         if operation == "reset":
-            with patch("isecure_client.client.requests.post", return_value=response) as post:
+            accepted = requests.Response()
+            accepted.status_code = 200
+            accepted._content = b'{"ResponseCode":"00"}'
+            with patch("requests.post", return_value=accepted) as post:
                 client.init_password_reset()
                 client.reset_password("123456", case["Password"])
                 body = json.loads(post.call_args.kwargs["data"])
@@ -79,16 +82,16 @@ def test_client_default_and_explicit_legacy_wire(operation: str, selector: str |
         mgf=padding.MGF1(algorithm), algorithm=algorithm, label=None))
     if selector == "legacy":
         assert "EncryptionProfile" not in body and "KeyId" not in body  # noqa: S101
-        assert all("?" not in c.args[0] for c in get.call_args_list)  # noqa: S101
+        assert all("?" not in c.kwargs["url"] for c in get.call_args_list)  # noqa: S101
         assert plain.decode() == case["Password"] + "||1789841000000"  # noqa: S101
     else:
         assert body["EncryptionProfile"] == "password-rsa-oaep-sha256-v1"  # noqa: S101
         assert plain.hex() == case["FrameHex"]  # noqa: S101
-        assert "EncryptionProfile=" in get.call_args.args[0]  # noqa: S101
+        assert "EncryptionProfile=" in get.call_args.kwargs["url"]  # noqa: S101
         if operation == "register":
-            assert "ApiKey=tenant" in get.call_args.args[0]  # noqa: S101
+            assert "ApiKey=tenant" in get.call_args.kwargs["url"]  # noqa: S101
         if operation == "reset":
-            assert "/password?" in get.call_args.args[0]  # noqa: S101
+            assert "/password?" in get.call_args.kwargs["url"]  # noqa: S101
 
 
 def test_default_refuses_old_server_and_invalid_override() -> None:
@@ -104,7 +107,7 @@ def test_default_refuses_old_server_and_invalid_override() -> None:
     response = requests.Response()
     response.status_code = 200
     response._content = b'{"Challenge":"old-server"}'
-    with patch("isecure_client.client.requests.get", return_value=response) as get:
+    with patch("requests.get", return_value=response) as get:
         with pytest.raises(ValueError):
             client._password_request("login", "Synthetic-42!")
         assert get.call_count == 1  # noqa: S101

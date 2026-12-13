@@ -1,17 +1,18 @@
 """
-Integration tests for PGP operations that use real GPG instead of mocks.
+Integration tests for PGP operations that use PGPy instead of mocks.
 """
+
 import unittest
 
 from pgpy import PGPUID, PGPKey
 from pgpy.constants import CompressionAlgorithm, HashAlgorithm, KeyFlags, PubKeyAlgorithm, SymmetricKeyAlgorithm
 
 # Import directly from our module
-from isecure_client.pgp import create_pgp_signature, verify_pgp_signature
+from isecure_client.pgp import GPGError, create_pgp_signature, verify_pgp_signature
 
 
 class TestPGPIntegration(unittest.TestCase):
-    """Integration tests for PGP operations that use real GPG."""
+    """Integration tests for PGP operations that use PGPy."""
 
     test_content = "Please sign me"
     SAMPLE_PUBLIC_KEY: str
@@ -85,6 +86,20 @@ class TestPGPIntegration(unittest.TestCase):
         )
         self.assertTrue(is_valid)
 
+    def test_exact_bytes(self) -> None:
+        content = b"\x00\xff\r\n"
+        signature = create_pgp_signature(content, self.SAMPLE_PRIVATE_KEY)
+        self.assertTrue(verify_pgp_signature(content, signature, self.SAMPLE_PUBLIC_KEY))
+        self.assertFalse(verify_pgp_signature(content[:-1], signature, self.SAMPLE_PUBLIC_KEY))
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_protected_key(self) -> None:
+        key, _ = PGPKey.from_blob(self.SAMPLE_PRIVATE_KEY)
+        key.protect("sample passphrase", SymmetricKeyAlgorithm.AES256, HashAlgorithm.SHA256)
+        armored = str(key)
+        for value in (None, "incorrect secret"):
+            with self.assertRaises(GPGError) as err:
+                create_pgp_signature(b"test", armored, passphrase=value)
+            self.assertNotIn("secret", str(err.exception))
+            self.assertNotIn("PRIVATE KEY", str(err.exception))
+        sig = create_pgp_signature(b"test", armored, passphrase="sample passphrase")  # noqa: S106
+        self.assertTrue(verify_pgp_signature(b"test", sig, self.SAMPLE_PUBLIC_KEY))

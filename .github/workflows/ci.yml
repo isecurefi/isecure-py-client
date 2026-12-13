@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -23,11 +23,11 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]" build ruff
+          python -m pip install -e ".[dev]" build
       - name: Lint and type check
         run: |
           ruff check .
-          mypy isecure_client tests
+          mypy isecure_client tests examples
       - name: Test
         run: python -m pytest
       - name: Build source and wheel distributions
@@ -37,4 +37,9 @@ jobs:
           python -m venv /tmp/isecure-wheel-test
           /tmp/isecure-wheel-test/bin/python -m pip install dist/*.whl
           cd /tmp
-          /tmp/isecure-wheel-test/bin/python -c "from isecure_client import ISECureClient, create_pgp_signature, verify_pgp_signature"
+          /tmp/isecure-wheel-test/bin/python -m pip check
+          /tmp/isecure-wheel-test/bin/python - <<'PYTHON'
+          from isecure_client import AuthState, ISECureClient, create_pgp_signature, verify_pgp_signature
+          for name in ("ensure_data_session", "download_file_bytes", "configure_bank_pgp_policy", "logout"):
+              assert callable(getattr(ISECureClient, name))
+          PYTHON

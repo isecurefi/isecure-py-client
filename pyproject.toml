@@ -1,31 +1,34 @@
 [build-system]
-requires = ["setuptools>=42", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "isecure-client"
-version = "1.0.0"
-description = "Beta Python client SDK for the ISECure banking file exchange REST API"
-classifiers = ["Development Status :: 4 - Beta"]
+version = "2.0.0"
+description = "Python SDK for the ISECure File Exchange API"
+classifiers = ["Programming Language :: Python :: 3 :: Only"]
 readme = "README.md"
-requires-python = ">=3.10,<3.13"
-license = { text = "MIT" }
+requires-python = ">=3.10,<3.15"
+license = "MIT"
 authors = [
     { name = "ISECure Python Client Contributors", email = "info@isecure.fi" },
 ]
 dependencies = [
     "requests>=2.28.0",
     "cryptography>=38.0.0",
-    "python-gnupg>=0.4.9",
+    "standard-imghdr; python_version >= '3.13'",
     "pgpy (>=0.6.0,<0.7.0)",
 ]
+
+[tool.setuptools.package-data]
+isecure_client = ["py.typed"]
 
 [project.urls]
 Repository = "https://github.com/isecurefi/isecure-py-client"
 Documentation = "https://www.isecure.fi/wsapi_v2/"
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0.0", "black>=22.0.0", "isort>=5.0.0", "mypy>=0.900", "types-requests"]
+dev = ["ruff>=0.9", "pytest>=7.0.0", "black>=22.0.0", "isort>=5.0.0", "mypy>=0.900", "types-requests"]
 
 [tool.setuptools]
 packages = ["isecure_client"]
@@ -53,6 +56,7 @@ ignore_missing_imports = true
 [tool.ruff]
 target-version = "py310"
 line-length = 120
+[tool.ruff.lint]
 select = ["E", "F", "B", "I", "N", "W", "UP", "S", "BLE"]
 ignore = ["S303", "S113", "BLE001", "B904", "E402", "S106"]  # Ignore security warnings that can't be fixed
 

@@ -1,185 +1,165 @@
-# ISECure Python Client — Beta
+# ISECure Python File Exchange SDK
 
-This is a client side SDK for interacting with ISECure banking file exchange REST API.
-
-**Status: Beta.**
-
-> The OpenAPI specification for the REST API service this client interacts with is in the linked [wsapi_v2.json](https://www.isecure.fi/wsapi_v2.json) file.
-
-## Install from GitHub
-
-Use Python 3.10–3.12. The current PGP dependency does not support Python 3.13+.
+Synchronous Python 3.10–3.14 client for the ISECure File Exchange API v2.
+Install the 2.0.0 wheel from GitHub Releases in a virtual environment.
 
 ```sh
-python -m pip install "isecure-client @ git+https://github.com/isecurefi/isecure-py-client.git"
+python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.0.0/isecure_client-2.0.0-py3-none-any.whl
 ```
 
-Version 0.2.0 is available from the GitHub release as a wheel and source archive,
-or install the tagged source with `@v0.2.0`. This repository does not establish a PyPI release.
+When upgrading from 1.x, move file operations to a Data client and use
+`ensure_data_session()` before work. Keep manual setup on an Admin client.
+`login()` now returns an `AuthState`. See the migration notes below.
+API reference at `https://www.isecure.fi/wsapi_v2/`.
 
-## Current coverage
+## Choose a role
 
-The client implements registration, challenge-response login, SMS MFA, phone/email
-verification, PGP key upload, file upload and file listing, plus local PGP signing
-and verification. It is synchronous and uses an interaction handler for prompts.
-It does not yet match the TypeScript SDK: TOTP enrollment/factor selection,
-certificate operations, file download/deletion, account administration and logout
-are not implemented. See the [TypeScript SDK](https://github.com/isecurefi/isecure-ts-client)
-for broader API coverage. The specific login and inline UploadFile flow was verified
-against gpgtest; see [verification notes](docs/inline-upload-review.md). No real-bank
-production qualification is claimed.
+| Role | Intended use | Sign-in |
+| --- | --- | --- |
+| Admin | A person manages certificates, provider connections, public keys, approval policies and accounts. | Interactive by default. A UI can request individual steps with `login(interactive=False)`. |
+| Data | A job lists, downloads, uploads and explicitly deletes files. | `ensure_data_session()` starts or renews a session before work. It never prompts. |
 
-## Example
+Use separate clients and credentials per account and role. Keep Admin credentials out of
+workers. Each client owns one session. Create a separate client for each concurrent worker.
+The server decides which accounts, reports and products the caller can access.
 
-See [examples/full_workflow.py](examples/full_workflow.py). It performs registration,
-PGP key upload and file upload against the test API; running it changes that account.
-Set `ISECURE_API_KEY`, `ISECURE_COMPANY`, `ISECURE_NAME`, `ISECURE_PASSWORD`,
-`ISECURE_PHONE` and `ISECURE_EMAIL` in your environment. Use your verified tenant API
-key for an existing tenant. The initial owner registration can use `0`; reuse the
-returned API key for subsequent registrations.
+Register the Admin first. Only the initial tenant registration uses API key `"0"`.
+`register()` adopts the returned key. Store it securely and use the same tenant key
+when registering Data. Complete any human verification during onboarding.
+Registration and paid product activation are separate steps. Enroll the bank certificate
+and configure upload authorization as Admin before running Data jobs.
 
-Set `ISECURE_PGP_PUBLIC_KEY_FILE` and `ISECURE_PGP_PRIVATE_KEY_FILE` to your own
-local PGP key files. No private keys or account credentials are distributed.
-`test.pem` and `prod.pem` are the API's public RSA encryption keys, not private keys.
-Never commit your credentials or private keys. Test access and bank connections
-must be provisioned separately; registration does not grant paid product access.
+## Data job
 
-## Inline upload reports
-
-`upload_file` returns the bank's response dictionary, including optional Base64
-`Content` when a bank returns a report directly from UploadFile:
+Supply `settings` from your application's secret store. It contains `company`, `name`,
+`email`, `phone`, the Data `password` and the tenant `api_key`. This example uses the
+test endpoint and requires an enabled simulator account.
 
 ```python
-response = client.upload_file(encoded_query, "balance-query.xml", "camt.060.001.02", signature)
-if response.get("ResponseCode") == "00" and "Content" in response:
-    report = base64.b64decode(response["Content"], validate=True)
+from isecure_client import ISECureClient, Mode, ResponseError
+
+client = ISECureClient(
+    **settings,
+    mode=Mode.DATA,
+    base_url="https://ws-api.test.isecure.fi/v2",
+    bank="simulator",
+    public_key="",  # Used only with the legacy encryption profile.
+)
+client.ensure_data_session()
+try:
+    listing = client.list_files("camt.053.001.02", "NEW")["data"]
+    if listing.get("ResponseCode") != "00":
+        raise ResponseError("ListFiles", listing)
+    for file in listing.get("FileDescriptors") or []:
+        kind, ref = file["FileType"], file["FileReference"]
+        client.ensure_data_session()
+        content = client.download_file_bytes(kind, ref)
+        store_once(client.email, client.bank, kind, ref, content)
+finally:
+    client.logout()
 ```
 
-Import `base64` before using the example. The bank's query and signing requirements
-still apply. Ordinary acknowledgements omit `Content`. The SDK preserves the raw
-encoded field and makes no follow-up download request. HTTP failures continue to
-raise exceptions. Calls that previously ignored the return value remain valid;
-code explicitly expecting `None` should use the returned dictionary instead.
+Implement `store_once` in the host application. Scope the unique key to the tenant,
+account, bank, file type and reference. Save the original bytes durably before posting
+entries. The application owns scheduling, mapping, approvals, checkpoints and transactions.
+A download can change file status even if local storage fails. Reconcile interrupted
+imports against `ALL` and `DLD` using the reference. Polling only `NEW` can miss them.
+Omit the file type to request an unfiltered list where supported. Pass descriptor values
+unchanged. The SDK encodes each URL segment once.
 
-## Development
+- `list_files()` keeps the historical `status`, `status_text` and `data` wrapper.
+  Other raw File Exchange calls return the original JSON object.
+- `download_file()` returns the complete response, including bank refusals.
+  `download_file_bytes()` checks for code `00`, raises `DownloadError` on refusal
+  and strictly decodes Base64. Choose one method per request.
+- `upload_file_bytes(payload, name, kind, signatures)` encodes bytes once.
+  `upload_file()` takes an already Base64-encoded string. Both preserve inline
+  `Content` when present. Check `ResponseCode` and subsequent bank feedback.
+  Acceptance of a file alone does not establish settlement.
+- `delete_file(kind, ref)` explicitly requests bank-side deletion. No import removes a file automatically.
 
-```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install -e ".[dev]"
-python -m pytest
-```
+Sign the original bytes with `create_pgp_signature(payload, private_key, passphrase=...)`
+or use detached ASCII-armored signatures collected outside the SDK. Pass one string
+or an ordered sequence of signatures. Keep independent signers separate.
+`verify_pgp_signature` checks the cryptographic signature locally. The service enforces
+key eligibility, required signers and the signature count.
 
-Tests generate disposable PGP keys in memory and make no bank API calls.
+## Manual administration
 
-## License
+Construct another client with `mode=Mode.ADMIN` and its own Admin settings.
+`admin.login()` prompts the operator when needed. For a graphical UI, start with
+`state = admin.login(interactive=False)` and display only the requested step.
 
-MIT; see [LICENSE](LICENSE).
+| AuthState.status | Operator action |
+| --- | --- |
+| needs_mfa_selection | Choose from `state.methods` and call `select_mfa(method)`. |
+| needs_mfa | Enter the code for `state.method` with `submit_mfa_code(code)`. |
+| needs_phone_verification | Call `verify_phone(code)`, then sign in again. |
+| needs_email_verification | Call `verify_email(code)`, then sign in again. |
+| authenticated | Perform the reviewed action and call `logout()` in a finally block. |
 
-## APPENDIX: Message Sequence Charts
+For optional authenticator setup, pass `setup_totp=True` when submitting the initial
+Admin SMS code. Show the returned setup information only to that operator. Use
+`verify_totp(access_token, code)` to confirm enrollment. For sensitive actions
+supply a fresh `method` and `code`. Call `request_action_mfa()` only when the
+operator explicitly requests an SMS.
 
-### Registering User Example
+- **Certificates** — `list_certs`, `enroll_cert`, `share_certs` and `retire_cert`.
+  The server can refuse reserved operations including `unshare_certs`, `config_certs`,
+  `import_cert` and `export_cert`. Check the returned code.
+- **Approval** — inspect `list_keys()` and the account's `PgpAuthorization` in
+  `list_accounts()`. Register public keys with `upload_pgp_key`. Use the reviewed
+  revision for `delete_pgp_key`, `configure_bank_pgp_policy` and `block_bank_pgp_policy`.
+  Work on one bank at a time. Omit required signers to preserve them, or send an
+  empty list to clear them. Review initialization before setting
+  `confirm_policy_initialization=True`. A stale revision requires another review.
+  `lock_pgp_policy` is irreversible via the API.
+- **Visibility** — `list_accounts`, `list_account_usage`, `list_audit_events` and
+  `iter_audit_events` read authorized data. Usage reflects observed accounts.
+  `delete_account` requires the exact email for confirmation and a fresh factor.
+  `read_workspace_authority` requires separate native verification of the signed assertion.
+- **Providers** — Maventa and Vipps MobilePay use `get_provider_connection`,
+  `update_provider_connection`, `disable_provider_connection` and `check_provider_connection`.
+  Use the reviewed version or `ABSENT_PROVIDER_VERSION` for creation, plus one UUID
+  per logical change. Holvi uses separate `get_holvi_connection`, `enroll_holvi_connection`
+  (SFTP), `start_holvi_authorization` (operator consent), `disable_holvi_connection`
+  and `check_holvi_connection`. First creation uses `ABSENT_HOLVI_VERSION`.
+  Availability depends on service onboarding and entitlements.
 
-Example for registering to ISECure SaaS Bank API service test environment.
+## Failure handling and migration
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Service
-    Client->>Service: InitRegister
-    Note right of Service: Creating nonce and timestamp
-    Service->>Client: Challenge
-    Client->>Service: Register
-    Service->>Client: Registration successful
-    Client->>Service: Login
-    Service->>Client: Ok, verify email
-    Client->>Service: Email code
-    Service->>Client: Email verified
-    Client->>Service: Login
-    Service->>Client: Ok, verify phone
-    Client->>Service: SMS code
-    Service->>Client: Phone verified
-```
+- Data login never reads a terminal. `ensure_data_session()` raises `SessionError`
+  if a person must intervene. Stop the job. The SDK never elevates a role or
+  automatically repeats an operation. Check `is_authenticated()` or `session_expires_at`
+  for session state. Changing identity or endpoint invalidates the session.
+- HTTP errors raise `ApiError`, a `requests.HTTPError`. A bank refusal can also arrive
+  as HTTP success. Inspect the raw `ResponseCode` before using a result. Treat
+  attached responses, auth states, credentials, codes, authorization URLs, file
+  references and payloads as sensitive. Log only safe operation and status codes.
+- A timeout has an unknown outcome. Reconcile it before any repeat submission.
+  Even a failed logout clears local tokens.
+- The default remains `password-rsa-oaep-sha256-v1` with server key discovery.
+  An unsupported profile fails without downgrade. Only environments explicitly
+  requiring the old profile should use `encryption_profile="legacy"` with the correct
+  environment RSA public key. An explicit `None` keeps the stronger default.
+  For password recovery call `init_password_reset()`, then `reset_password(code, new_password)`
+  once. Update the stored password and sign in again.
 
-### Login Example (Data User)
+## Verification
 
-Example of login flow for a data user when both email and phone are already verified.
+Run `python -m pip install -e ".[dev]"` and `python -m pytest` for the offline suite.
+It creates disposable signing keys in memory. See `docs/sdk-parity-review.md` for live
+coverage and remaining limits.
 
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Service
-    Client->>Service: InitLogin
-    Note right of Service: Creating nonce and timestamp
-    Service->>Client: Challenge
-    Client->>Service: Login
-    Note right of Service: User has verified email and phone
-    Service->>Client: Login successful
-```
+Opt-in scripts in `examples` target the test simulator only. Supply `ISECURE_COMPANY`,
+`ISECURE_NAME`, `ISECURE_EMAIL`, `ISECURE_PHONE` and `ISECURE_API_KEY`.
 
-### Login Example (Admin User with MFA)
+- `python examples/admin.py` prompts for the Admin password and lists certificate counts.
+- Data scripts also require `ISECURE_PASSWORD` for Data. `python examples/full_workflow.py`
+  lists payment reports. Supply `--synthetic-payment` and one or more
+  `--test-signing-key` file arguments only for a deliberate synthetic upload.
+- `python examples/simulator_download.py` needs a dedicated fixture with one opening
+  statement. It deliberately downloads twice, checks the resulting status and requests
+  a missing file. It can mark the statement downloaded.
 
-Example of login flow for an admin user requiring MFA with SMS verification.
-
-```mermaid
-sequenceDiagram
-    participant Client
-    participant Service
-    Client->>Service: InitLogin
-    Note right of Service: Creating nonce and timestamp
-    Service->>Client: Challenge
-    Client->>Service: Login
-    Note right of Service: Admin requires MFA
-    Service->>Client: Login requires MFA, SMS code sent automatically
-    Note left of Client: User receives SMS code
-
-    Note over Client,Service: Optional path for requesting a new SMS code
-    Client-->+Service: Request new SMS code
-    Service-->>-Client: SMS code sent
-
-    Client->>Service: Submit SMS code
-    Service->>Client: Login successful
-```
-
-
-## Default password profile and legacy migration
-
-Qualification (2026-11-08): this implementation passed local checks and
-bounded hosted registration/login tests on ordinary gpgtest, including Admin MFA
-and 283-byte UTF-8 passwords. RSA-3072 and RSA-4096 login were exercised.
-Version 1.0.0 uses the stronger profile by default for password operations.
-It is available on ordinary gpgtest and production V2. Select `encryption_profile="legacy"`
-only for a grandfathered tenant that needs legacy authentication. There is no
-endpoint inference or automatic fallback.
-
-Additional qualification (2026-11-09): this SDK passed Data/Admin TOTP login,
-reset initialization and invalid reset-code rejection against gpgtest Login 28.
-The reset reached Cognito and was refused with CodeMismatchException. Login also
-passed after an operator-managed synthetic password change. That change is not
-a public password-reset test: successful reset with a delivered code remains
-unqualified. Operator-confirmed email/phone attributes do not prove delivery.
-
-This source adds `password-rsa-oaep-sha256-v1` on existing v2 routes. Availability
-is environment-specific: the SDK requires matching server discovery and never
-falls back if an older server ignores the selector. New tenants require the
-stronger profile; grandfathered tenants can use either profile, including new accounts.
-
-```python
-from isecure_client import ISECureClient
-client = ISECureClient(**settings)  # stronger profile by default
-legacy = ISECureClient(**settings, encryption_profile="legacy")
-registration = client.register()  # returns and adopts the tenant API key
-client.init_password_reset()
-client.reset_password(recovery_code, new_password)
-```
-
-The profile uses direct RSA-3072/4096 OAEP with SHA-256/MGF1-SHA-256 and an empty
-label. The binary envelope binds the exact challenge and preserves 1–283 UTF-8
-password bytes without normalization. Discovery is not authorization. Admin MFA
-still applies. Do not log password envelopes, tokens, codes or raw auth bodies.
-Reset uses its own discovery; never substitute an InitLogin challenge or
-automatically retry code delivery/password mutation. This feature does not establish
-NIST/FIPS certification or successful recovery-code delivery.
-
-Passing `None` or clearing the profile with `update_props(encryption_profile=None)`
-selects the stronger default. Invalid selectors fail before HTTP requests.
+MIT license.

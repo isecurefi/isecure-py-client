@@ -51,7 +51,7 @@ def test_preserves_inline_content_and_acknowledgements(
     if content is not None:
         body["Content"] = content
     exact = base64.b64encode(b"\x00\xff\r\nquery").decode()
-    with patch("isecure_client.client.requests.put", return_value=http_response(body)) as put:
+    with patch("requests.put", return_value=http_response(body)) as put:
         result = client.upload_file(exact, "query.xml", "camt.060.001.02", signature)
     assert result == body
     assert ("Content" in result) == (content is not None)
@@ -69,7 +69,7 @@ def test_preserves_inline_content_and_acknowledgements(
 
 def test_http_refusal_still_raises(client: ISECureClient) -> None:
     response = http_response({"ResponseCode": "01", "ResponseText": "Access denied"}, 403)
-    with patch("isecure_client.client.requests.put", return_value=response) as put:
+    with patch("requests.put", return_value=response) as put:
         with pytest.raises(requests.exceptions.HTTPError) as error:
             client.upload_file("eA==", "query.xml", "type", "signature")
     assert error.value.response is response
@@ -78,6 +78,6 @@ def test_http_refusal_still_raises(client: ISECureClient) -> None:
 
 @pytest.mark.parametrize("body", [[], None, "not an object"])
 def test_non_object_response_is_rejected(client: ISECureClient, body: Any) -> None:
-    with patch("isecure_client.client.requests.put", return_value=http_response(body)):
+    with patch("requests.put", return_value=http_response(body)):
         with pytest.raises(ValueError, match="JSON object"):
             client.upload_file("eA==", "query.xml", "type")

@@ -46,3 +46,18 @@ def encrypt_password(discovery: dict[str, str], password: str) -> str:
         frame, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=b"")
     )
     return base64.b64encode(encrypted).decode("ascii")
+
+
+def encrypt_legacy(public_key: str, challenge: str, password: str) -> str:
+    """Explicit legacy compatibility only. Never used after discovery failure."""
+    parts = challenge.split("|")
+    if len(parts) < 2 or not parts[1].isdigit():
+        raise ValueError("Invalid legacy challenge")
+    key = load_pem_public_key(public_key.encode())
+    if not isinstance(key, rsa.RSAPublicKey):
+        raise ValueError("Expected RSA public key")
+    encrypted = key.encrypt(
+        f"{password}||{int(parts[1])}".encode(),
+        padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA1()), algorithm=hashes.SHA1(), label=None),
+    )
+    return base64.b64encode(encrypted).decode("ascii")
