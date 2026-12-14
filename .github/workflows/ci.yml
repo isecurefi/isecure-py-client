@@ -39,7 +39,8 @@ jobs:
           cd /tmp
           /tmp/isecure-wheel-test/bin/python -m pip check
           /tmp/isecure-wheel-test/bin/python - <<'PYTHON'
-          from isecure_client import AuthState, ISECureClient, create_pgp_signature, verify_pgp_signature
-          for name in ("ensure_data_session", "download_file_bytes", "configure_bank_pgp_policy", "logout"):
+          from isecure_client import AuthState, ISECureClient, PaymentFile, ProcessingClient, ProcessingError, create_pgp_signature, verify_pgp_signature
+          assert callable(ProcessingClient.prepare_file)
+          for name in ("processing", "ensure_data_session", "download_file_bytes", "configure_bank_pgp_policy", "logout"):
               assert callable(getattr(ISECureClient, name))
           PYTHON

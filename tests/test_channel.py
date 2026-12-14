@@ -536,3 +536,28 @@ def test_timeout_never_replays_upload(data_client: ISECureClient) -> None:
             data_client.upload_file_bytes(b"sensitive", "file", "type", "signature")
         put.assert_called_once()
         assert "sensitive" not in str(err.value)
+
+
+def test_processing_requires_production_data(data_client: ISECureClient) -> None:
+    with patch("isecure_client.client.ProcessingClient") as processing:
+        with pytest.raises(SessionError):
+            data_client.processing()
+        processing.assert_not_called()
+
+
+def test_processing_rejects_admin(signed: ISECureClient) -> None:
+    with patch("isecure_client.client.ProcessingClient") as processing:
+        with pytest.raises((SessionError, ValueError)):
+            signed.processing()
+        processing.assert_not_called()
+
+
+def test_processing_uses_current_data_identity(sdk: ISECureClient) -> None:
+    sdk.update_props(mode="data", base_url="https://ws-api.isecure.fi/v2")
+    with (
+        patch.object(sdk, "_password_request", return_value={}),
+        patch("requests.post", return_value=response(AUTH)),
+        patch("isecure_client.client.ProcessingClient") as processing,
+    ):
+        assert sdk.processing() is processing.return_value
+        processing.assert_called_once_with(api_key="private-key", id_token="private-id")

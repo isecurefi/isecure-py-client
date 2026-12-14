@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.0 — 2026-12-14
+
+- Add production Processing sessions for Data users, profile selection, draft validation, finalization and integrity-checked XML downloads. No automatic bank submission.
+
 ## 2.0.0 — 2026-12-13
 
 - Separate manual Admin and unattended Data operations. Data login never prompts.

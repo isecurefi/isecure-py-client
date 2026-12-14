@@ -4,13 +4,14 @@ import base64
 import binascii
 from collections.abc import Sequence
 
-from ._transport import Json, ResponseError
+from ._transport import Json, ResponseError, SessionError
 from ._transport import LogLevel as LogLevel
 from ._transport import Mode as Mode
 from ._transport import TerminalInteractionHandler as TerminalInteractionHandler
 from ._transport import UserInteractionHandler as UserInteractionHandler
 from .administration import Administration
 from .auth import Authentication
+from .processing import ProcessingClient
 from .providers import Providers
 
 
@@ -23,6 +24,16 @@ class DownloadError(ResponseError):
 
 class ISECureClient(Authentication, Administration, Providers):
     """One user, role and session. Use separate clients for concurrent workers."""
+
+    def processing(self) -> ProcessingClient:
+        """Open a production Processing session using the current Data identity."""
+        self._require_data()
+        if self.base_url.rstrip("/") != "https://ws-api.isecure.fi/v2":
+            raise SessionError("Processing requires a production Data account")
+        self.ensure_data_session()
+        if not self.api_key or not self._id_token:
+            raise SessionError("A Data login is required")
+        return ProcessingClient(api_key=self.api_key, id_token=self._id_token)
 
     def upload_file(
         self, file_contents: str, file_name: str, file_type: str, signature: str | Sequence[str] | None = None

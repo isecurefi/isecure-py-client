@@ -1,10 +1,10 @@
-# ISECure Python File Exchange SDK
+# ISECure Python SDK
 
-Synchronous Python 3.10–3.14 client for the ISECure File Exchange API v2.
-Install the 2.0.0 wheel from GitHub Releases in a virtual environment.
+Synchronous Python 3.10–3.14 client for File Exchange v2 and the Processing API.
+Install the release in a virtual environment. Processing requires 2.1 or later.
 
 ```sh
-python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.0.0/isecure_client-2.0.0-py3-none-any.whl
+python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.1.0/isecure_client-2.1.0-py3-none-any.whl
 ```
 
 When upgrading from 1.x, move file operations to a Data client and use
@@ -163,3 +163,30 @@ Opt-in scripts in `examples` target the test simulator only. Supply `ISECURE_COM
   a missing file. It can mark the statement downloaded.
 
 MIT license.
+
+
+## Generate a payment file with Processing
+
+Use a production Data account with the Processing entitlement. The session exchange uses
+`https://processing-api.isecure.fi` and verifies the production audience. File Exchange test
+credentials and Admin logins cannot start this workflow through `client.processing()`.
+
+```python
+api = client.processing()
+profile = api.get_profile(profile_id)
+if profile["profile_revision"] != expected_revision:
+    raise ValueError("Confirm the updated payment profile first")
+document = api.prepare_file(profile, order, idempotency_key=stable_batch_key)
+# Keep document.content as bytes. Retain the artifact, profile and order IDs for audit.
+```
+
+Use `profile_catalog()` for available formats, `list_profiles()` for saved profiles and
+`configure_profile(settings, idempotency_key=...)` for explicit setup. Store the returned
+`payment_export_profile_id` and `profile_revision` together. Use a distinct key for each
+new batch. Retry only with the same key, profile and unchanged input after an uncertain result.
+
+Supply `external_id`, `requested_execution_date`, `options` and `transfers` as specified in
+`https://www.isecure.fi/apis/processing/openapi.json`. The client adds the profile capability,
+validates and finalizes that draft and checks the downloaded XML digest. Processing receives
+payment details. Keep signing keys and signatures out of this request. Review the XML
+independently before signing. Signing, approval and bank upload are separate operations.
