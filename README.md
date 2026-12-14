@@ -4,7 +4,7 @@ Synchronous Python 3.10–3.14 client for File Exchange v2 and the Processing AP
 Install the release in a virtual environment. Processing requires 2.1 or later.
 
 ```sh
-python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.1.0/isecure_client-2.1.0-py3-none-any.whl
+python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.2.0/isecure_client-2.2.0-py3-none-any.whl
 ```
 
 When upgrading from 1.x, move file operations to a Data client and use
@@ -12,11 +12,14 @@ When upgrading from 1.x, move file operations to a Data client and use
 `login()` now returns an `AuthState`. See the migration notes below.
 API reference at `https://www.isecure.fi/wsapi_v2/`.
 
-## Optional session and large files in the 2.2 release candidate
+## Optional session and large files in 2.2
 
 Default HTTPS behaviour is unchanged. Supply a separate `requests.Session` per worker to control both API clients. The caller closes the session after logout. Keep automatic retries disabled for bank operations.
 
 ```python
+import requests
+from isecure_client import ISECureClient
+
 with requests.Session() as session:
     client = ISECureClient(**data_settings, http_session=session, encrypted_transfers=True)
     client.ensure_data_session()
@@ -27,7 +30,7 @@ with requests.Session() as session:
         client.logout()
 ```
 
-Use `encrypted_transfers=True` only with an enabled production bank. Byte downloads and uploads above 3 MiB use negotiated delivery. Small uploads stay inline. Processing can return an encrypted reference for a large XML export. Standalone `ProcessingClient` accepts `http_session` and `reference_delivery=True`. Temporary object requests use a separate session without API tokens or cookies.
+Use `encrypted_transfers=True` only with an enabled production bank. All byte downloads and byte uploads above 3 MiB use negotiated delivery. Small uploads stay inline. Processing can return an encrypted reference for a large XML export. Standalone `ProcessingClient` accepts `http_session` and `reference_delivery=True`. Temporary object requests use a separate session without API tokens or cookies.
 
 For explicit recovery, retain the identifiers from `client.file_transfer(request_id=...)` and use `status(transfer_id)` or `refresh_delivery(transfer_id)` after an interrupted delivery. Reconcile uncertain bank results before resubmission. Never log response bodies, keys or object URLs.
 

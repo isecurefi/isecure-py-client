@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "isecure-client"
-version = "2.2.0rc1"
+version = "2.2.0"
 description = "Python SDK for the ISECure File Exchange and Processing APIs"
 classifiers = ["Programming Language :: Python :: 3 :: Only"]
 readme = "README.md"

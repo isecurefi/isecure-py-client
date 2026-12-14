@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.0 — 2026-12-14
+
+- Accept a caller-owned Requests session for both APIs.
+- Add opt-in encrypted file transfers and Processing XML references. Server support is required and automatic retries remain disabled.
+
 ## 2.1.0 — 2026-12-14
 
 - Add production Processing sessions for Data users, profile selection, draft validation, finalization and integrity-checked XML downloads. No automatic bank submission.
