@@ -100,6 +100,9 @@ class Channel:
     max_code_retries: int = 3
     encryption_profile: str | None = PASSWORD_ENCRYPTION_PROFILE
 
+    http_session: requests.Session | None = field(default=None, kw_only=True, repr=False)
+    encrypted_transfers: bool = field(default=False, kw_only=True)
+
     _reset_discovery: tuple[tuple[Any, ...], dict[str, str]] | None = field(default=None, init=False)
     _access_token: str | None = field(default=None, init=False)
     _id_token: str | None = field(default=None, init=False)
@@ -136,6 +139,8 @@ class Channel:
     def _identity(self) -> tuple[Any, ...]:
         return (
             self.base_url,
+            self.http_session,
+            self.encrypted_transfers,
             self.email,
             self.mode,
             self.api_key,
@@ -222,7 +227,11 @@ class Channel:
             "DELETE": requests.delete,
         }
         try:
-            response = verbs[method](**options)
+            response = (
+                self.http_session.request(method, **options)
+                if self.http_session is not None
+                else verbs[method](**options)
+            )
         except requests.Timeout:
             raise requests.Timeout(f"{operation} timed out. Check the outcome before retrying.") from None
         except requests.RequestException:

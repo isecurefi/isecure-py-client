@@ -9,7 +9,10 @@ from uuid import UUID
 
 import requests
 
+from ._storage import payment_xml
 from ._transport import Json
+
+_REFERENCE = "application/vnd.isecure.payment-reference+json"
 
 ORIGIN = "https://processing-api.isecure.fi"
 AUDIENCE = "isecure-processing-production-v1"
@@ -86,17 +89,20 @@ def _request(
     headers: dict[str, str],
     body: bytes | None = None,
     *,
+    http_session: requests.Session | None = None,
     post: bool = False,
     binary: bool = False,
+    references: bool = False,
     query: Json | None = None,
 ) -> tuple[bytes, dict[str, str]]:
     limit = _XML_LIMIT if binary else _JSON_LIMIT
     expected = "application/xml" if binary else "application/json"
-    headers["Accept"] = expected
+    headers["Accept"] = expected + (", " + _REFERENCE if binary and references else "")
     if body is not None:
         headers["Content-Type"] = "application/json"
     try:
-        with requests.request(
+        send = http_session.request if http_session is not None else requests.request
+        with send(
             "POST" if post or body is not None else "GET",
             ORIGIN + path,
             headers=headers,
@@ -109,13 +115,31 @@ def _request(
             if response.status_code != 200:
                 raise ProcessingError(operation, response.status_code)
             meta = {k.lower(): v for k, v in response.headers.items()}
-            if meta.get("content-type", "").split(";")[0].strip().lower() != expected:
+            media = meta.get("content-type", "").split(";")[0].strip().lower()
+            reference = binary and references and media == _REFERENCE
+            if reference:
+                limit = 32768
+            elif media != expected:
                 raise ProcessingError(operation)
             data = bytearray()
             for chunk in response.iter_content(chunk_size=65536):
                 if len(data) + len(chunk) > limit:
                     raise ProcessingError(operation)
                 data.extend(chunk)
+            if reference:
+                try:
+                    if meta["content-length"] != str(len(data)) or meta["cache-control"] != "no-store":
+                        raise ProcessingError(operation)
+                    raw = payment_xml(
+                        _object(bytes(data), operation),
+                        _uuid(meta["isecure-artifact-id"]),
+                        meta["isecure-artifact-sha256"],
+                        _XML_LIMIT,
+                    )
+                    meta["content-length"] = str(len(raw))
+                    return raw, meta
+                except (KeyError, TypeError, AttributeError, ValueError, OverflowError):
+                    raise ProcessingError(operation) from None
             return bytes(data), meta
     except requests.RequestException:
         raise ProcessingError(operation) from None
@@ -134,10 +158,25 @@ def _object(data: bytes, operation: str) -> Json:
 class ProcessingClient:
     """Exchange one Data identity for a short-lived production session. No implicit retries."""
 
-    def __init__(self, *, api_key: str, id_token: str):
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        id_token: str,
+        http_session: requests.Session | None = None,
+        reference_delivery: bool = False,
+    ):
+        self._references = reference_delivery
+        self._http_session = http_session
         if not all(isinstance(s, str) and re.fullmatch(r"[!-~]{1,16384}", s) for s in (api_key, id_token)):
             raise ValueError("Invalid Processing identity")
-        raw, _ = _request("session", "/session", {"Authorization": id_token, "x-api-key": api_key}, post=True)
+        raw, _ = _request(
+            "session",
+            "/session",
+            {"Authorization": id_token, "x-api-key": api_key},
+            post=True,
+            http_session=http_session,
+        )
         session = _object(raw, "session")
         expiry = session.get("expiresAtEpochSeconds")
         token = session.get("processingSession")
@@ -185,7 +224,12 @@ class ProcessingClient:
             headers["If-Match"] = json.dumps(_revision(expected))
         operation = path.split("/")[0]
         data, _ = _request(
-            operation, "/v1/" + path, headers, _json_body(body) if body is not None else None, query=query
+            operation,
+            "/v1/" + path,
+            headers,
+            _json_body(body) if body is not None else None,
+            query=query,
+            http_session=self._http_session,
         )
         return _object(data, operation)
 
@@ -234,7 +278,13 @@ class ProcessingClient:
             "profile_revision": _revision(profile_revision),
         }
         data, meta = _request(
-            "generate file", "/v1/payment-orders:generate-file", self._headers(), _json_body(query), binary=True
+            "generate file",
+            "/v1/payment-orders:generate-file",
+            self._headers(),
+            _json_body(query),
+            binary=True,
+            references=self._references,
+            http_session=self._http_session,
         )
         digest = "sha256:" + hashlib.sha256(data).hexdigest()
         try:

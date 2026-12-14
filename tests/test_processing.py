@@ -147,3 +147,53 @@ def test_profile_substitution_and_secret_refusal() -> None:
         with pytest.raises(ValueError):
             client.create_draft({"transfers": [{"private_key": "refuse"}]}, idempotency_key="batch")
         assert send.call_count == 2
+
+
+def test_encrypted_payment_reference_through_injected_session() -> None:
+    import base64
+
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    payload = b"<Document>" + b" " * (9 * 1024 * 1024) + b"</Document>"
+    key, nonce = bytes(range(32)), bytes(range(12))
+    digest = "sha256:" + sha256(payload).hexdigest()
+    context = f"ISECure.payment.v1:{ARTIFACT}:{digest}:{len(payload)}".encode()
+    encrypted = AESGCM(key).encrypt(nonce, payload, context)
+    reference = {
+        "format": "payment-aead-v1",
+        "url": (
+            "https://isecure-processing-production-payment-exports-000000000000.s3.eu-west-1.amazonaws.com/"
+            "payment-delivery/" + "a" * 32 + "?versionId=object1&X-Amz-Expires=180&X-Amz-Algorithm=AWS4-HMAC-SHA256"
+            "&X-Amz-SignedHeaders=host&X-Amz-Signature=" + "b" * 64
+        ),
+        "version": "object1",
+        "bytes": len(payload),
+        "key": base64.b64encode(key).decode(),
+        "nonce": base64.b64encode(nonce).decode(),
+        "expires": int(time.time()) + 120,
+    }
+    for tamper in [False, True]:
+        reply = response(json.dumps(reference).encode())
+        reply.headers.update(
+            {"Content-Type": "application/vnd.isecure.payment-reference+json", "ISECure-Artifact-Sha256": digest}
+        )
+        obj = response(encrypted if not tamper else encrypted[:-1] + bytes([encrypted[-1] ^ 1]))
+        obj.headers.update({"x-amz-version-id": "object1", "Content-Type": "application/octet-stream"})
+        with (
+            requests.Session() as session,
+            patch.object(session, "request", side_effect=[response(SESSION), reply]) as send,
+            patch("requests.Session.get", return_value=obj) as storage,
+        ):
+            client = ProcessingClient(
+                api_key="synthetic-key", id_token="synthetic-identity", http_session=session, reference_delivery=True
+            )
+            args = dict(order_id=OID, order_revision_id=RID, profile_id=PID, profile_revision="3")
+            if tamper:
+                with pytest.raises(ProcessingError):
+                    client.generate_file(**args)
+            else:
+                assert client.generate_file(**args).content == payload
+            assert send.call_count == 2
+            assert "payment-reference" in send.call_args.kwargs["headers"]["Accept"]
+            assert "headers" not in storage.call_args.kwargs
+            assert not storage.call_args.kwargs["allow_redirects"]

@@ -13,6 +13,7 @@ from .administration import Administration
 from .auth import Authentication
 from .processing import ProcessingClient
 from .providers import Providers
+from .transfers import FileTransfer
 
 
 class DownloadError(ResponseError):
@@ -33,7 +34,17 @@ class ISECureClient(Authentication, Administration, Providers):
         self.ensure_data_session()
         if not self.api_key or not self._id_token:
             raise SessionError("A Data login is required")
-        return ProcessingClient(api_key=self.api_key, id_token=self._id_token)
+        if self.http_session is None and not self.encrypted_transfers:
+            return ProcessingClient(api_key=self.api_key, id_token=self._id_token)
+        return ProcessingClient(
+            api_key=self.api_key,
+            id_token=self._id_token,
+            http_session=self.http_session,
+            reference_delivery=self.encrypted_transfers,
+        )
+
+    def file_transfer(self, *, request_id: str | None = None) -> FileTransfer:
+        return FileTransfer(self, request_id=request_id)
 
     def upload_file(
         self, file_contents: str, file_name: str, file_type: str, signature: str | Sequence[str] | None = None
@@ -53,6 +64,13 @@ class ISECureClient(Authentication, Administration, Providers):
         self, content: bytes, file_name: str, file_type: str, signature: str | Sequence[str] | None = None
     ) -> Json:
         """Encode the original signed bytes without text conversion."""
+        # Leave space for the Base64 expansion, detached signatures and the enclosing event.
+        if self.encrypted_transfers and len(content) > 3 * 1024 * 1024:
+            if signature is not None and not isinstance(signature, str):
+                if not 1 <= len(signature) <= 64 or not all(isinstance(s, str) and s.strip() for s in signature):
+                    raise ValueError("Invalid signatures")
+                signature = "\n".join(s.strip() for s in signature)
+            return self.file_transfer().execute(file_type, content=content, name=file_name, signature=signature)
         return self.upload_file(base64.b64encode(content).decode("ascii"), file_name, file_type, signature)
 
     def list_files(self, file_type: str = "", file_status: str = "") -> Json:
@@ -73,7 +91,11 @@ class ISECureClient(Authentication, Administration, Providers):
 
     def download_file_bytes(self, file_type: str, file_reference: str) -> bytes:
         """Return the bytes from a successful Base64 download."""
-        data = self.download_file(file_type, file_reference)
+        data = (
+            self.file_transfer().execute(file_type, reference=file_reference)
+            if self.encrypted_transfers
+            else self.download_file(file_type, file_reference)
+        )
         if data["ResponseCode"] != "00":
             raise DownloadError(data)
         content = data.get("Content")
