@@ -1,5 +1,6 @@
 """External service connections. Enrollment is separate from ordinary file operations."""
 
+import base64
 import json
 import re
 from typing import Literal
@@ -65,6 +66,60 @@ def create_provider_enrollment(
 
 
 class Providers(Channel):
+    def _maventa_delivery(self, invoice_id: str) -> None:
+        self._require_data()
+        if (
+            self.bank != "maventa"
+            or not _UUID.fullmatch(invoice_id)
+            or invoice_id[14] != "4"
+            or invoice_id[19] not in "89ab"
+        ):
+            raise ValueError("Use a Maventa Data account and a canonical version-four invoice UUID")
+
+    @staticmethod
+    def _checked_delivery(result: Json, invoice_id: str) -> str:
+        status = result.get("Status")
+        if (
+            result.get("ResponseCode") != "00"
+            or result.get("InvoiceId") != invoice_id
+            or not isinstance(status, str)
+            or status not in ("PENDING", "DELIVERED", "FAILED")
+        ):
+            raise ValueError("Unconfirmed Maventa submission. Check status before taking further action.")
+        return status
+
+    def send_maventa_invoice(self, invoice_id: str, *, company_uuid: str, recipient: str, xml: bytes) -> str:
+        """Submit once. Persist invoice_id first and check status after any uncertain result."""
+        self._maventa_delivery(invoice_id)
+        if (
+            not _UUID.fullmatch(company_uuid)
+            or company_uuid == ABSENT_PROVIDER_VERSION
+            or not re.fullmatch(r"0216:0037[0-9]{8,13}", recipient)
+        ):
+            raise ValueError("Expected the enrolled Maventa company UUID and a Finnish Peppol address")
+        if len(xml) > 2 * 1024 * 1024 or not xml.startswith(b"<") or b"<!DOCTYPE" in xml:
+            raise ValueError("Expected Peppol BIS 3 XML up to 2 MiB")
+        result = self._call(
+            "UploadMaventaInvoice",
+            "PUT",
+            "files",
+            "maventa",
+            body={
+                "FileType": "MAVENTA_PEPPOL_BIS30",
+                "InvoiceId": invoice_id,
+                "CompanyUuid": company_uuid,
+                "Recipient": recipient,
+                "Content": base64.b64encode(xml).decode("ascii"),
+            },
+        )
+        return self._checked_delivery(result, invoice_id)
+
+    def maventa_invoice_status(self, invoice_id: str) -> str:
+        """Look up a sent invoice by its original UUID without resubmitting."""
+        self._maventa_delivery(invoice_id)
+        result = self._call("MaventaInvoiceStatus", "GET", "files", "maventa", "MAVENTA_SENT_STATUS_V1", invoice_id)
+        return self._checked_delivery(result, invoice_id)
+
     def get_provider_connection(self, provider: Provider) -> Json:
         return self._admin("GetProviderConnection", "GET", "providers", _provider(provider), "connection")
 

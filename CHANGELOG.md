@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.0 — Unreleased
+
+- Add explicit Finnish Peppol B2B invoice submission and sent-status lookup for Maventa Data clients. Generic uploads remain disabled for Maventa. Requires the matching File Exchange service.
+
 ## 2.2.0 — 2026-12-14
 
 - Accept a caller-owned Requests session for both APIs.

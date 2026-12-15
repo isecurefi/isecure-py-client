@@ -561,3 +561,45 @@ def test_processing_uses_current_data_identity(sdk: ISECureClient) -> None:
     ):
         assert sdk.processing() is processing.return_value
         processing.assert_called_once_with(api_key="private-key", id_token="private-id")
+
+
+INVOICE = "123e4567-e89b-42d3-a456-426614174000"
+ORDER = {"recipient": "0216:003712345678", "company_uuid": "123e4567-e89b-12d3-a456-426614174999", "xml": b"<Invoice/>"}
+
+
+def test_maventa_invoice_lifecycle(data_client: ISECureClient) -> None:
+    data_client.bank = "maventa"
+    with patch("requests.put", return_value=response(dict(OK, InvoiceId=INVOICE, Status="PENDING"))) as send:
+        assert data_client.send_maventa_invoice(INVOICE, **ORDER) == "PENDING"
+        assert send.call_count == 1
+        assert send.call_args.kwargs["url"] == BASE + "/files/maventa"
+        assert json.loads(send.call_args.kwargs["data"])["Content"] == "PEludm9pY2UvPg=="
+        with patch("requests.get", return_value=response(dict(OK, InvoiceId=INVOICE, Status="DELIVERED"))) as lookup:
+            assert data_client.maventa_invoice_status(INVOICE) == "DELIVERED"
+            assert lookup.call_args.kwargs["url"].endswith("/files/maventa/MAVENTA_SENT_STATUS_V1/" + INVOICE)
+        assert send.call_count == 1
+
+
+def test_maventa_lost_response_and_mismatch(data_client: ISECureClient) -> None:
+    data_client.bank = "maventa"
+    with patch("requests.put", side_effect=requests.Timeout) as send:
+        with pytest.raises(requests.Timeout):
+            data_client.send_maventa_invoice(INVOICE, **ORDER)
+        assert send.call_count == 1
+    for identity, status in [(INVOICE, "OK"), ("other", "DELIVERED")]:
+        with (
+            patch("requests.get", return_value=response(dict(OK, InvoiceId=identity, Status=status))),
+            pytest.raises(ValueError),
+        ):
+            data_client.maventa_invoice_status(INVOICE)
+
+
+def test_maventa_reject_unsafe_input(data_client: ISECureClient) -> None:
+    with patch("requests.put") as send:
+        with pytest.raises(ValueError):
+            data_client.send_maventa_invoice(INVOICE, **ORDER)
+        data_client.bank = "maventa"
+        for changes in ({"recipient": "test@example.invalid"}, {"xml": b"<" * 2097153}, {"company_uuid": "invalid"}):
+            with pytest.raises(ValueError):
+                data_client.send_maventa_invoice(INVOICE, **{**ORDER, **changes})
+        send.assert_not_called()

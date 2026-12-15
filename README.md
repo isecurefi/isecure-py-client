@@ -212,3 +212,11 @@ Supply `external_id`, `requested_execution_date`, `options` and `transfers` as s
 validates and finalizes that draft and checks the downloaded XML digest. Processing receives
 payment details. Keep signing keys and signatures out of this request. Review the XML
 independently before signing. Signing, approval and bank upload are separate operations.
+
+### Maventa invoices in the 2.3 candidate
+
+Use a signed-in Maventa Data client with `invoice.send` permission. Persist a version-four UUID with the approved document before calling `send_maventa_invoice(invoice_id, company_uuid=company_uuid, recipient=peppol_id, xml=xml_bytes)`. Supply the enrolled Maventa company UUID and a Finnish Peppol address with scheme 0216. The maximum XML size including any embedded PDF is 2 MiB.
+
+A pending result confirms submission only. Use `maventa_invoice_status(invoice_id)` to check for delivery or failure. After a timeout, look up the original ID. Never retry a submission automatically. Custom HTTP sessions must disable automatic retries.
+
+To retrieve received XML, use the reference from a received JSON listing and call `download_file_bytes("MAVENTA_PEPPOL_BIS30", reference)`. This requires the updated server and read permission.
