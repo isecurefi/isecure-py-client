@@ -2,7 +2,7 @@
 
 # ruff: noqa: S101
 import json
-from typing import Any
+from typing import Any, TypedDict
 from unittest.mock import patch
 
 import pytest
@@ -563,8 +563,18 @@ def test_processing_uses_current_data_identity(sdk: ISECureClient) -> None:
         processing.assert_called_once_with(api_key="private-key", id_token="private-id")
 
 
+class InvoiceOrder(TypedDict):
+    recipient: str
+    company_uuid: str
+    xml: bytes
+
+
 INVOICE = "123e4567-e89b-42d3-a456-426614174000"
-ORDER = {"recipient": "0216:003712345678", "company_uuid": "123e4567-e89b-12d3-a456-426614174999", "xml": b"<Invoice/>"}
+ORDER: InvoiceOrder = {
+    "recipient": "0216:003712345678",
+    "company_uuid": "123e4567-e89b-12d3-a456-426614174999",
+    "xml": b"<Invoice/>",
+}
 
 
 def test_maventa_invoice_lifecycle(data_client: ISECureClient) -> None:
@@ -599,7 +609,12 @@ def test_maventa_reject_unsafe_input(data_client: ISECureClient) -> None:
         with pytest.raises(ValueError):
             data_client.send_maventa_invoice(INVOICE, **ORDER)
         data_client.bank = "maventa"
-        for changes in ({"recipient": "test@example.invalid"}, {"xml": b"<" * 2097153}, {"company_uuid": "invalid"}):
+        invalid: list[InvoiceOrder] = [
+            {**ORDER, "recipient": "test@example.invalid"},
+            {**ORDER, "xml": b"<" * 2097153},
+            {**ORDER, "company_uuid": "invalid"},
+        ]
+        for order in invalid:
             with pytest.raises(ValueError):
-                data_client.send_maventa_invoice(INVOICE, **{**ORDER, **changes})
+                data_client.send_maventa_invoice(INVOICE, **order)
         send.assert_not_called()

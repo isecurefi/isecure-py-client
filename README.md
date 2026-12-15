@@ -4,7 +4,7 @@ Synchronous Python 3.10–3.14 client for File Exchange v2 and the Processing AP
 Install the release in a virtual environment. Processing requires 2.1 or later.
 
 ```sh
-python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.2.0/isecure_client-2.2.0-py3-none-any.whl
+python -m pip install https://github.com/isecurefi/isecure-py-client/releases/download/v2.3.0/isecure_client-2.3.0-py3-none-any.whl
 ```
 
 When upgrading from 1.x, move file operations to a Data client and use
@@ -213,7 +213,7 @@ validates and finalizes that draft and checks the downloaded XML digest. Process
 payment details. Keep signing keys and signatures out of this request. Review the XML
 independently before signing. Signing, approval and bank upload are separate operations.
 
-### Maventa invoices in the 2.3 candidate
+### Maventa invoices in 2.3
 
 Use a signed-in Maventa Data client with `invoice.send` permission. Persist a version-four UUID with the approved document before calling `send_maventa_invoice(invoice_id, company_uuid=company_uuid, recipient=peppol_id, xml=xml_bytes)`. Supply the enrolled Maventa company UUID and a Finnish Peppol address with scheme 0216. The maximum XML size including any embedded PDF is 2 MiB.
 
